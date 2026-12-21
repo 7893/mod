@@ -11,20 +11,26 @@ Enforces:
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
-import gzip
-from contextlib import suppress
-import json
 import logging
 import os
 from pathlib import Path
-import shutil
 import time
 from typing import Any, Dict, List, Optional
 import uuid
 
 import pymysql
+import pymysql.cursors
+
+from .construction_backup import (
+    append_audit_record,
+    backup_construction_tables,
+    build_failure_audit,
+    build_success_audit,
+    rotate_construction_backups,
+)
 
 from .construction_models import (
     BatchRolloutEventFootprint,
@@ -114,102 +120,22 @@ class ConstructionWriter:
         max_total_bytes: Optional[int] = None,
         min_free_bytes: Optional[int] = None,
     ) -> str:
-        """Create a safety snapshot backup of target tables before writing.
-
-        Guarantees:
-        1. Checks available disk space; raises RuntimeError if below min_free_bytes (fail closed).
-        2. Compresses with gzip by default to prevent disk ballooning.
-        3. Writes to temp file and atomically renames.
-        4. Rotates backups enforcing 3-fold bounds: max_backups, retention_days, and max_total_bytes.
-        5. Fails closed (raises RuntimeError) if rotation or limits cannot be satisfied.
-        """
+        """Create a safety snapshot backup of target tables before writing."""
         if not self._backup_dir:
             self._backup_dir = Path("scripts/agy/output/backups")
-        self._backup_dir.mkdir(parents=True, exist_ok=True)
-
-        if max_backups is None:
-            max_backups = int(os.getenv("MOD_BACKUP_MAX_COPIES", "3"))
-        if retention_days is None:
-            retention_days = int(os.getenv("MOD_BACKUP_RETENTION_DAYS", "7"))
-        if max_total_bytes is None:
-            max_total_bytes = int(os.getenv("MOD_BACKUP_MAX_TOTAL_BYTES", str(200 * 1024 * 1024)))
-        if min_free_bytes is None:
-            min_free_bytes = int(os.getenv("MOD_BACKUP_MIN_FREE_BYTES", str(5 * 1024 * 1024 * 1024)))
-
-        # 1. Disk space check (fail closed if free space < threshold)
-        usage = shutil.disk_usage(self._backup_dir)
-        if usage.free < min_free_bytes:
-            raise RuntimeError(
-                f"BLOCKED: Insufficient disk space for backup ({usage.free / (1024**3):.2f} GiB free, "
-                f"{min_free_bytes / (1024**3):.2f} GiB required)."
-            )
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        ext = ".json.gz" if compress else ".json"
-        filename = f"construction_backup_{timestamp}{ext}"
-        backup_path = self._backup_dir / filename
-        temp_path = self._backup_dir / f".tmp_{filename}"
-
-        conn = self._get_connection()
-        backup_data: Dict[str, List[Dict[str, Any]]] = {}
-        try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cursor:
-                for table in tables:
-                    # Sanitize table names against allowed list
-                    if table not in (
-                        "org_unit",
-                        "sys_user",
-                        "construction_task",
-                        "rollout_batch",
-                        "rollout_status_snapshot",
-                        "data_readiness",
-                        "training",
-                        "dual_run_result",
-                        "daily_stats",
-                    ):
-                        raise ValueError(f"Unauthorized table backup request: {table}")
-                    cursor.execute(f"SELECT * FROM {table};")  # noqa: S608
-                    rows = cursor.fetchall()
-                    # Convert dates and Decimals for serialization
-                    serialized_rows = []
-                    for r in rows:
-                        sr = {}
-                        for k, v in r.items():
-                            sr[k] = str(v) if v is not None else None
-                        serialized_rows.append(sr)
-                    backup_data[table] = serialized_rows
-
-            if compress:
-                with gzip.open(temp_path, "wt", encoding="utf-8") as f:
-                    json.dump(backup_data, f, ensure_ascii=False)
-            else:
-                with open(temp_path, "w", encoding="utf-8") as f:
-                    json.dump(backup_data, f, ensure_ascii=False, indent=2)
-
-            # Atomic swap
-            temp_path.replace(backup_path)
-            logger.info(f"Backup created successfully: {backup_path}")
-
-            # Enforce 3-fold bounds (fail-closed if pruning fails)
-            try:
-                self._rotate_backups(
-                    max_backups=max_backups,
-                    retention_days=retention_days,
-                    max_total_bytes=max_total_bytes,
-                )
-            except Exception as rot_ex:
-                if backup_path.exists():
-                    with suppress(OSError):
-                        backup_path.unlink()
-                raise RuntimeError(f"Backup rotation enforcement failed (fail-closed): {rot_ex}") from rot_ex
-
-            return str(backup_path)
-        finally:
-            if temp_path.exists():
-                with suppress(OSError):
-                    temp_path.unlink()
-            if not self._external_conn:
-                conn.close()
+        return backup_construction_tables(
+            backup_dir=self._backup_dir,
+            get_connection=self._get_connection,
+            close_connection=not bool(self._external_conn),
+            tables=tables,
+            rotate_fn=self._rotate_backups,
+            compress=compress,
+            max_backups=max_backups,
+            retention_days=retention_days,
+            max_total_bytes=max_total_bytes,
+            min_free_bytes=min_free_bytes,
+            now=datetime.now(),
+        )
 
     def _rotate_backups(
         self,
@@ -217,79 +143,13 @@ class ConstructionWriter:
         retention_days: int = 7,
         max_total_bytes: int = 200 * 1024 * 1024,
     ) -> None:
-        """Enforce 3-fold bounds on backups: copies, retention days, and total directory bytes.
-
-        Guarantees:
-        1. Never deletes the sole remaining backup file.
-        2. Raises RuntimeError (fail closed) if an unlinked file cannot be deleted or bounds exceeded.
-        """
-        if not self._backup_dir or not self._backup_dir.exists():
-            return
-
-        existing = [
-            p
-            for p in self._backup_dir.iterdir()
-            if p.is_file()
-            and p.name.startswith("construction_backup_")
-            and (p.name.endswith(".json") or p.name.endswith(".json.gz"))
-        ]
-        if not existing:
-            return
-
-        # Sort newest first
-        existing.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-
-        # 1. Retention Days check (never delete sole remaining backup)
-        now_ts = time.time()
-        cutoff_ts = now_ts - (retention_days * 86400.0)
-        for old_path in list(existing[1:]):
-            try:
-                if old_path.stat().st_mtime < cutoff_ts:
-                    old_path.unlink()
-                    existing.remove(old_path)
-                    logger.info(f"Rotated expired backup beyond {retention_days} days: {old_path.name}")
-            except Exception as ex:
-                raise RuntimeError(f"Failed to delete expired backup {old_path}: {ex}") from ex
-
-        # 2. Max Backups Count check (never delete sole remaining backup)
-        if max_backups > 0 and len(existing) > max_backups:
-            to_delete = existing[max_backups:]
-            for old_path in to_delete:
-                if len(existing) <= 1:
-                    break
-                try:
-                    old_path.unlink()
-                    existing.remove(old_path)
-                    logger.info(f"Rotated excess backup beyond {max_backups} copies: {old_path.name}")
-                except Exception as ex:
-                    raise RuntimeError(f"Failed to delete excess backup {old_path}: {ex}") from ex
-
-        # 3. Max Total Bytes check (never delete sole remaining backup)
-        if max_total_bytes > 0:
-            total_bytes = sum(p.stat().st_size for p in existing)
-            while total_bytes > max_total_bytes and len(existing) > 1:
-                oldest = existing[-1]
-                try:
-                    oldest.unlink()
-                    existing.pop()
-                    logger.info(
-                        f"Rotated backup {oldest.name} to enforce max_total_bytes ({max_total_bytes} bytes)"
-                    )
-                except Exception as ex:
-                    raise RuntimeError(
-                        f"Failed to delete backup to enforce capacity limit {oldest}: {ex}"
-                    ) from ex
-                total_bytes = sum(p.stat().st_size for p in existing)
-
-        # 4. Final verification
-        final_count = len(existing)
-        final_bytes = sum(p.stat().st_size for p in existing)
-        if max_backups > 0 and final_count > max_backups:
-            raise RuntimeError(f"Backup capacity breach: {final_count} copies exceed max_backups {max_backups}")
-        if max_total_bytes > 0 and final_bytes > max_total_bytes:
-            raise RuntimeError(
-                f"Backup capacity breach: {final_bytes} bytes exceed max_total_bytes {max_total_bytes}"
-            )
+        """Enforce 3-fold bounds on backups: copies, retention days, and total directory bytes."""
+        rotate_construction_backups(
+            self._backup_dir,
+            max_backups=max_backups,
+            retention_days=retention_days,
+            max_total_bytes=max_total_bytes,
+        )
 
     def record_success_audit(
         self,
@@ -297,16 +157,7 @@ class ConstructionWriter:
         run_id: Optional[str] = None,
     ) -> None:
         """Explicitly record SUCCESS audit entry when transaction is committed."""
-        audit_entry = {
-            "run_id": run_id or f"c_sim_{uuid.uuid4().hex[:12]}",
-            "timestamp": datetime.now().isoformat(),
-            "event_count": getattr(result, "event_count", 0),
-            "rows_written": getattr(result, "rows_written", {}),
-            "backup_file": getattr(result, "backup_file", None),
-            "status": "SUCCESS",
-            "duration_ms": getattr(result, "duration_ms", 0.0),
-        }
-        self._record_audit(audit_entry)
+        self._record_audit(build_success_audit(result, run_id=run_id))
 
     def record_failure_audit(
         self,
@@ -316,38 +167,18 @@ class ConstructionWriter:
         backup_file: Optional[str] = None,
     ) -> None:
         """Explicitly record FAILED audit entry when transaction is rolled back."""
-        audit_entry = {
-            "run_id": run_id or f"c_sim_{uuid.uuid4().hex[:12]}",
-            "timestamp": datetime.now().isoformat(),
-            "event_count": event_count,
-            "rows_written": {
-                "org_unit": 0,
-                "sys_user": 0,
-                "rollout_status_snapshot": 0,
-                "data_readiness": 0,
-                "training": 0,
-                "dual_run_result": 0,
-                "construction_task": 0,
-                "rollout_batch": 0,
-                "daily_stats": 0,
-            },
-            "backup_file": backup_file,
-            "status": "FAILED",
-            "error": error,
-            "duration_ms": 0.0,
-        }
-        self._record_audit(audit_entry)
+        self._record_audit(
+            build_failure_audit(
+                error=error,
+                event_count=event_count,
+                run_id=run_id,
+                backup_file=backup_file,
+            )
+        )
 
     def _record_audit(self, audit: Dict[str, Any]) -> None:
         """Write structured audit record to local JSONL log file."""
-        if not self._audit_log_path:
-            return
-        try:
-            self._audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._audit_log_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(audit, ensure_ascii=False) + "\n")
-        except Exception as ex:  # noqa: BLE001
-            logger.warning(f"Failed to write construction audit log: {ex}")
+        append_audit_record(self._audit_log_path, audit)
 
     def write_construction_events(
         self,

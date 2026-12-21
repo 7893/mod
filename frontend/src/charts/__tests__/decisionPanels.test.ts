@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createLaunchGateOption } from '../constructionOptions'
 import { createOperationsTrendOption, createQualityAuditVolumeOption } from '../operationsOptions'
 import { createCoverageOption } from '../panelOptions'
+import type { ChartTooltipParams } from '../formatterParams'
 import { createRolloutTrendMatrixOption } from '../rolloutOptions'
 import { chartTooltip } from '../theme'
 import { CHART_FONT } from '../tokens'
@@ -143,7 +144,7 @@ describe('decision panel options', () => {
     const option = createCoverageOption({ rate: 85.5, covered: 1710, gap: 290 })
     expect(option).not.toHaveProperty('title')
     expect(option.tooltip.confine).toBe(true)
-    const formatter = option.tooltip.formatter as (params: any) => string
+    const formatter = option.tooltip.formatter as (params: ChartTooltipParams) => string
     const tip = formatter({ name: '已覆盖单位', value: 1710, percent: 85.5 })
     expect(tip).toContain('85.5%')
     expect(tip).toContain('已覆盖单位')

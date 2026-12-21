@@ -2,7 +2,7 @@ import os
 from contextlib import suppress
 
 from functools import lru_cache
-from typing import Iterator
+from typing import Any, Iterator, Protocol
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import Connection
@@ -11,7 +11,11 @@ from sqlalchemy.pool import ConnectionPoolEntry
 from .config import get_settings
 
 
-def _on_connect(dbapi_conn: object, connection_record: ConnectionPoolEntry) -> None:
+class _DBAPIConnection(Protocol):
+    def cursor(self) -> Any: ...
+
+
+def _on_connect(dbapi_conn: _DBAPIConnection, connection_record: ConnectionPoolEntry) -> None:
     """Initialize session variables once per physical connection, not per checkout.
 
     KI-086 #3: This eliminates 2 redundant network round-trips per HTTP request
@@ -19,7 +23,7 @@ def _on_connect(dbapi_conn: object, connection_record: ConnectionPoolEntry) -> N
     KI-105: HeatWave is explicit and fail-closed; ordinary MySQL never receives
     HeatWave-only session statements.
     """
-    cursor = dbapi_conn.cursor()  # type: ignore[union-attr]
+    cursor = dbapi_conn.cursor()
     try:
         # 会话固定 +08:00：业务时间戳按 UTC+8 落库，与展示时区偏移一致。
         cursor.execute("SET time_zone = '+08:00'")

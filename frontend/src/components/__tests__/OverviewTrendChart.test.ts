@@ -12,6 +12,11 @@ vi.mock('vue-echarts', () => ({
 import VChart from 'vue-echarts'
 import OverviewTrendChart from '../OverviewTrendChart.vue'
 
+interface TrendChartOption {
+  tooltip?: { confine?: boolean }
+  xAxis?: { data?: string[] }
+}
+
 describe('OverviewTrendChart', () => {
   it('renders 7 items directly and ensures tooltip confinement (KI-065)', () => {
     const data = [
@@ -30,13 +35,13 @@ describe('OverviewTrendChart', () => {
 
     const stub = wrapper.findComponent(VChart)
     expect(stub.exists()).toBe(true)
-    const option = stub.props('option') as any
-    expect(option.tooltip.confine).toBe(true)
-    expect(option.xAxis.data).toEqual([
+    const option = stub.props('option') as TrendChartOption
+    expect(option.tooltip?.confine).toBe(true)
+    expect(option.xAxis?.data).toEqual([
       '08-30', '09-01', '09-07', '09-09', '09-14', '09-21', '09-28',
     ])
     // 09-09 is at index 3 (center of 7 items)
-    expect(option.xAxis.data[3]).toBe('09-09')
+    expect(option.xAxis?.data?.[3]).toBe('09-09')
   })
 
   it('symmetrically windows long datasets around today (KI-065)', () => {
@@ -64,10 +69,10 @@ describe('OverviewTrendChart', () => {
 
     const stub = wrapper.findComponent(VChart)
     expect(stub.exists()).toBe(true)
-    const option = stub.props('option') as any
-    expect(option.xAxis.data).toHaveLength(7)
+    const option = stub.props('option') as TrendChartOption
+    expect(option.xAxis?.data).toHaveLength(7)
     // Today is centered at index 3
-    expect(option.xAxis.data[3]).toBe(today)
+    expect(option.xAxis?.data?.[3]).toBe(today)
   })
 
   it('shows the shared empty state instead of an empty coordinate system', () => {

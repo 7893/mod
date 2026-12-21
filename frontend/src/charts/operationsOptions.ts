@@ -1,6 +1,12 @@
 import type { EChartsOption } from 'echarts'
 import { formatCount } from '../formatters/metrics'
 import { escapeHtml } from './escapeHtml'
+import {
+  firstTooltipParam,
+  numericParamValue,
+  type ChartCallbackParam,
+  type ChartTooltipParams,
+} from './formatterParams'
 import { parsePercentage } from './panelData'
 import { calmAnimation, chartInk, chartPalette, chartTooltip } from './theme'
 import { CHART_FONT } from './tokens'
@@ -47,7 +53,7 @@ function createHorizontalVolumeOption(items: OutcomeItem[]) {
       label: {
         show: true, position: 'right', color: chartInk.textPrimary,
         fontFamily: 'monospace', fontSize: CHART_FONT.body,
-        formatter: (params: any) => formatCount(params.value),
+        formatter: (params: ChartCallbackParam) => formatCount(numericParamValue(params.value)),
       },
     }],
   } satisfies EChartsOption
@@ -82,8 +88,9 @@ export function createQualityAuditVolumeOption(items: QualityVolumeItem[]) {
     ...calmAnimation,
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'shadow' }, ...chartTooltip,
-      formatter: (params: any) => {
-        const item = reversed[params?.[0]?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const item = point?.dataIndex !== undefined ? reversed[point.dataIndex] : undefined
         if (!item) return ''
         return `${escapeHtml(item.rule)}<br/>核验规模 <b>${formatCount(item.total)} ${escapeHtml(item.unit)}</b><br/>检出异常 <b>${formatCount(item.errors)}</b> · 合规率 ${item.rate == null ? '—' : `${escapeHtml(item.rate)}%`}<br/><span style="color:${chartInk.textMuted}">柱长为对数尺度，仅比较数量级</span>`
       },
@@ -111,8 +118,8 @@ export function createQualityAuditVolumeOption(items: QualityVolumeItem[]) {
       label: {
         show: true, position: 'right', color: chartInk.textPrimary,
         fontFamily: 'monospace', fontSize: CHART_FONT.body,
-        formatter: (params: any) => {
-          const item = reversed[params.dataIndex]
+        formatter: (params: ChartCallbackParam) => {
+          const item = params.dataIndex !== undefined ? reversed[params.dataIndex] : undefined
           return formatCount(item?.total)
         },
       },
@@ -153,8 +160,9 @@ export function createVoucherQualityOption(
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
       ...chartTooltip,
-      formatter: (params: any) => {
-        const item = volumes[params?.[0]?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const item = point?.dataIndex !== undefined ? volumes[point.dataIndex] : undefined
         return item ? `${escapeHtml(item.name)}<br/><b>${formatCount(item.value)}</b>` : ''
       },
     },
@@ -212,7 +220,7 @@ export function createVoucherQualityOption(
           color: chartInk.textPrimary,
           fontFamily: 'monospace',
           fontSize: CHART_FONT.caption,
-          formatter: (params: any) => formatCount(params.value),
+          formatter: (params: ChartCallbackParam) => formatCount(numericParamValue(params.value)),
         },
       },
     ],

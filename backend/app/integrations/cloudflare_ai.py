@@ -470,7 +470,8 @@ class CloudflareAIAdapter:
                     if first_choice.get("finish_reason") == "length":
                         return {"status": "unavailable", "message": "AI 输出被截断，未保存"}
                     msg = first_choice.get("message") or {}
-                    insight_text = msg.get("content") if isinstance(msg, dict) else ""
+                    raw_content = msg.get("content") if isinstance(msg, dict) else ""
+                    insight_text = raw_content if isinstance(raw_content, str) else ""
 
             if not insight_text:
                 insight_text = (

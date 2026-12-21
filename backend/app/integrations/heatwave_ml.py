@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
 from datetime import datetime
@@ -49,19 +48,18 @@ from sqlalchemy.engine import Connection
 
 from .heatwave_sql import (
     FEAT_TABLE_CLASSIFIER,
-    FEAT_TABLE_REGRESSION,
     MODEL_CLASSIFIER,
     MODEL_REGRESSION,
-    SCORE_TABLE_CLASSIFIER,
-    SCORE_TABLE_REGRESSION,
     _DDL_FEAT_CLASSIFIER,
     _DDL_FEAT_REGRESSION,
     _INSERT_FEAT_CLASSIFIER,
     _INSERT_FEAT_REGRESSION,
-    _SCORE_CLASSIFIER_SQL,
-    _SCORE_REGRESSION_SQL,
-    _TRAIN_CLASSIFIER_SQL,
-    _TRAIN_REGRESSION_SQL,
+)
+from .heatwave_ml_ops import (
+    build_feature_tables_op,
+    get_predictions_op,
+    run_batch_scoring_op,
+    train_models_op,
 )
 from .heatwave_explanations import (
     RISK_EXPLANATION_TABLE,
@@ -329,55 +327,12 @@ class HeatWaveMLAdapter:
         创建并填充两个训练特征表。
         需要 execute=True 且 MOD_HW_ML_ENABLED=true，否则返回 plan 摘要。
         """
-        if not self._write_allowed:
-            return {
-                "status": "plan",
-                "message": "plan 模式：以下 SQL 已生成但未执行。"
-                "需 execute=True 且 MOD_HW_ML_ENABLED=true 才写入。",
-                "sql": self.get_feature_build_sql(),
-            }
-
-        if self.conn is None:
-            return {"status": "error", "message": "数据库连接不可用"}
-
-        results: dict[str, Any] = {}
-        try:
-            # 回归特征表
-            self.conn.execute(text(_DDL_FEAT_REGRESSION))
-            self.conn.execute(text(f"DELETE FROM `{FEAT_TABLE_REGRESSION}`"))
-            self.conn.execute(text(_INSERT_FEAT_REGRESSION))
-            reg_count = self._safe_scalar(f"SELECT COUNT(*) FROM `{FEAT_TABLE_REGRESSION}`")
-            results["regression"] = {
-                "table": FEAT_TABLE_REGRESSION,
-                "status": "built",
-                "rows": reg_count,
-            }
-        except Exception as exc:
-            results["regression"] = {
-                "table": FEAT_TABLE_REGRESSION,
-                "status": "error",
-                "message": str(exc),
-            }
-
-        try:
-            # 分类特征表
-            self.conn.execute(text(_DDL_FEAT_CLASSIFIER))
-            self.conn.execute(text(f"DELETE FROM `{FEAT_TABLE_CLASSIFIER}`"))
-            self.conn.execute(text(_INSERT_FEAT_CLASSIFIER))
-            cls_count = self._safe_scalar(f"SELECT COUNT(*) FROM `{FEAT_TABLE_CLASSIFIER}`")
-            results["classifier"] = {
-                "table": FEAT_TABLE_CLASSIFIER,
-                "status": "built",
-                "rows": cls_count,
-            }
-        except Exception as exc:
-            results["classifier"] = {
-                "table": FEAT_TABLE_CLASSIFIER,
-                "status": "error",
-                "message": str(exc),
-            }
-
-        return {"status": "done", "results": results}
+        return build_feature_tables_op(
+            self.conn,
+            self._write_allowed,
+            self.get_feature_build_sql,
+            self._safe_scalar,
+        )
 
     # ------------------------------------------------------------------
     # 4. 训练模型（execute 模式）
@@ -388,42 +343,7 @@ class HeatWaveMLAdapter:
         调用 HeatWave AutoML sys.ML_TRAIN 训练两个模型。
         需要 execute=True 且 MOD_HW_ML_ENABLED=true，否则仅返回 plan。
         """
-        if not self._write_allowed:
-            return {
-                "status": "plan",
-                "message": "plan 模式：训练 SQL 已生成但未执行。",
-                "sql": {
-                    "regression": _TRAIN_REGRESSION_SQL.strip(),
-                    "classifier": _TRAIN_CLASSIFIER_SQL.strip(),
-                },
-            }
-
-        if self.conn is None:
-            return {"status": "error", "message": "数据库连接不可用"}
-
-        results: dict[str, Any] = {}
-
-        for model_name, handle_var, train_sql in [
-            (MODEL_REGRESSION, "@regression_model_handle", _TRAIN_REGRESSION_SQL),
-            (MODEL_CLASSIFIER, "@classifier_model_handle", _TRAIN_CLASSIFIER_SQL),
-        ]:
-            try:
-                self.conn.execute(text(f"SET {handle_var} = '{model_name}'"))
-                self.conn.execute(text(train_sql))
-                # 训练是同步 SP，完成后立即查状态
-                status_after = self.get_model_status(model_name)
-                results[model_name] = {
-                    "status": "trained",
-                    "model_status": status_after,
-                    "trained_at": datetime.now().isoformat(),
-                }
-            except Exception as exc:
-                results[model_name] = {
-                    "status": "error",
-                    "message": str(exc),
-                }
-
-        return {"status": "done", "results": results}
+        return train_models_op(self.conn, self._write_allowed, self.get_model_status)
 
     # ------------------------------------------------------------------
     # 5. 批量评分（execute 模式）
@@ -435,54 +355,7 @@ class HeatWaveMLAdapter:
         结果分别写入 SCORE_TABLE_REGRESSION / SCORE_TABLE_CLASSIFIER。
         需要 execute=True 且 MOD_HW_ML_ENABLED=true，否则仅返回 plan。
         """
-        if not self._write_allowed:
-            return {
-                "status": "plan",
-                "message": "plan 模式：批量评分 SQL 已生成但未执行。",
-                "sql": {
-                    "regression": _SCORE_REGRESSION_SQL.strip(),
-                    "classifier": _SCORE_CLASSIFIER_SQL.strip(),
-                },
-            }
-
-        if self.conn is None:
-            return {"status": "error", "message": "数据库连接不可用"}
-
-        results: dict[str, Any] = {}
-
-        for model_name, load_sql, score_sql, score_table in [
-            (
-                MODEL_REGRESSION,
-                f"CALL sys.ML_MODEL_LOAD('{MODEL_REGRESSION}', @regression_model_handle)",
-                _SCORE_REGRESSION_SQL,
-                SCORE_TABLE_REGRESSION,
-            ),
-            (
-                MODEL_CLASSIFIER,
-                f"CALL sys.ML_MODEL_LOAD('{MODEL_CLASSIFIER}', @classifier_model_handle)",
-                _SCORE_CLASSIFIER_SQL,
-                SCORE_TABLE_CLASSIFIER,
-            ),
-        ]:
-            try:
-                # 先 load 模型到会话变量，清理目标表后执行批量预测
-                self.conn.execute(text(load_sql))
-                self.conn.execute(text(f"DROP TABLE IF EXISTS `{score_table}`"))
-                self.conn.execute(text(score_sql))
-                count = self._safe_scalar(f"SELECT COUNT(*) FROM `{score_table}`")
-                results[model_name] = {
-                    "status": "scored",
-                    "score_table": score_table,
-                    "rows_scored": count,
-                    "scored_at": datetime.now().isoformat(),
-                }
-            except Exception as exc:
-                results[model_name] = {
-                    "status": "error",
-                    "message": str(exc),
-                }
-
-        return {"status": "done", "results": results}
+        return run_batch_scoring_op(self.conn, self._write_allowed, self._safe_scalar)
 
     # ------------------------------------------------------------------
     # 6. 读取评分结果（只读）
@@ -495,131 +368,7 @@ class HeatWaveMLAdapter:
 
         优先返回分类模型（风险预测）结果；若不存在则尝试回归模型。
         """
-        if self.conn is None:
-            return []
-
-        # 检查分类评分表是否存在且有数据
-        cls_exists = self._table_exists(SCORE_TABLE_CLASSIFIER)
-        reg_exists = self._table_exists(SCORE_TABLE_REGRESSION)
-
-        predictions: list[dict] = []
-
-        if cls_exists:
-            try:
-                rows = (
-                    self.conn.execute(
-                        text(
-                            f"""
-                        SELECT
-                            s.org_id,
-                            o.name                           AS org_name,
-                            s.Prediction                     AS pred_value,
-                            s.ml_results                     AS prediction_json,
-                            s.region,
-                            s.batch_id,
-                            s.construction_pct,
-                            s.unresolved_issues,
-                            s.high_risk_issues,
-                            s.progress_slope_14d,
-                            s.stagnant_days,
-                            s.training_error_scissors,
-                            s.handler_concentration,
-                            s.risk_flag                      AS actual_flag
-                        FROM `{SCORE_TABLE_CLASSIFIER}` s
-                        LEFT JOIN org_unit o ON o.id = s.org_id
-                        ORDER BY s.high_risk_issues DESC, s.unresolved_issues DESC
-                        LIMIT 200
-                        """
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
-
-                for r in rows:
-                    pred_flag = int(r["pred_value"]) if r["pred_value"] is not None else 0
-                    risk_score = None
-                    pred_json_raw = r.get("prediction_json")
-                    if pred_json_raw:
-                        try:
-                            pj = (
-                                json.loads(pred_json_raw) if isinstance(pred_json_raw, str) else pred_json_raw
-                            )
-                            probs = pj.get("probabilities", {})
-                            value = probs.get("1")
-                            if value is not None and not isinstance(value, bool):
-                                candidate = float(value)
-                                if math.isfinite(candidate) and 0 <= candidate <= 1:
-                                    risk_score = round(candidate, 4)
-                        except (ValueError, TypeError, AttributeError):
-                            logger.debug("risk probability unavailable (org_id=%s)", r.get("org_id"))
-
-                    predictions.append(
-                        {
-                            "orgId": r["org_id"],
-                            "orgName": r.get("org_name") or f"单位 #{r['org_id']}",
-                            "model": MODEL_CLASSIFIER,
-                            "riskFlag": pred_flag,
-                            "riskScore": risk_score,
-                            "probabilitySource": "MODEL" if risk_score is not None else "UNAVAILABLE",
-                            "predictionPurpose": "synthetic_rule_fit",
-                            "region": r.get("region"),
-                            "batchId": r.get("batch_id"),
-                            "constructionPct": r.get("construction_pct"),
-                            "unresolvedIssues": r.get("unresolved_issues"),
-                            "highRiskIssues": r.get("high_risk_issues"),
-                            "progressSlope14d": r.get("progress_slope_14d"),
-                            "stagnantDays": r.get("stagnant_days"),
-                            "trainingErrorScissors": r.get("training_error_scissors"),
-                            "handlerConcentration": r.get("handler_concentration"),
-                            "actualFlag": r.get("actual_flag"),
-                        }
-                    )
-            except Exception as ex:
-                logger.warning("读取分类模型评分表失败，风险预测返回空: %s", type(ex).__name__)
-
-        if reg_exists:
-            try:
-                rows = (
-                    self.conn.execute(
-                        text(
-                            f"""
-                        SELECT
-                            s.org_id,
-                            o.name                           AS org_name,
-                            s.Prediction                     AS pred_value,
-                            s.ml_results                     AS prediction_json,
-                            s.region,
-                            s.batch_id,
-                            s.daily_doc_delta                AS actual_delta
-                        FROM `{SCORE_TABLE_REGRESSION}` s
-                        LEFT JOIN org_unit o ON o.id = s.org_id
-                        ORDER BY s.Prediction DESC
-                        LIMIT 100
-                        """
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
-
-                for r in rows:
-                    pred_delta = float(r["pred_value"]) if r["pred_value"] is not None else 0.0
-                    predictions.append(
-                        {
-                            "orgId": r["org_id"],
-                            "orgName": r.get("org_name") or f"单位 #{r['org_id']}",
-                            "model": MODEL_REGRESSION,
-                            "predictedDocDelta": round(pred_delta, 1),
-                            "region": r.get("region"),
-                            "batchId": r.get("batch_id"),
-                            "actualDocDelta": r.get("actual_delta"),
-                        }
-                    )
-            except Exception as ex:
-                logger.warning("读取回归模型评分表失败，增量预测返回空: %s", type(ex).__name__)
-
-        return predictions
+        return get_predictions_op(self.conn, self._table_exists)
 
     # ------------------------------------------------------------------
     # 7. 单单位 SHAP 特征归因解释（只读）

@@ -1,6 +1,13 @@
 import type { EChartsOption } from 'echarts'
 import { formatCount } from '../formatters/metrics'
 import { escapeHtml } from './escapeHtml'
+import {
+  firstTooltipParam,
+  numericParamValue,
+  tupleValueAt,
+  type ChartCallbackParam,
+  type ChartTooltipParams,
+} from './formatterParams'
 import { calmAnimation, chartInk, chartPalette, chartTooltip } from './theme'
 import { CHART_FONT } from './tokens'
 
@@ -34,8 +41,9 @@ export function createRolloutTrendMatrixOption(points: RolloutTrendPoint[]) {
     tooltip: {
       trigger: 'item',
       ...chartTooltip,
-      formatter: (params: any) => {
-        const point = params.data?.point as RolloutTrendPoint | undefined
+      formatter: (rawParams: ChartTooltipParams) => {
+        const params = firstTooltipParam(rawParams)
+        const point = (params?.data as { point?: RolloutTrendPoint } | undefined)?.point
         return point
           ? `${escapeHtml(point.date)} · ${escapeHtml(point.name)}<br/>上线率 <b>${escapeHtml(point.launchedPct)}%</b><br/>双轨率 <b>${escapeHtml(point.dualPct)}%</b> · ${formatCount(point.total)} 家`
           : ''
@@ -60,7 +68,7 @@ export function createRolloutTrendMatrixOption(points: RolloutTrendPoint[]) {
       type: 'heatmap', data: matrix,
       label: {
         show: true, color: chartInk.textPrimary, fontFamily: 'monospace', fontSize: CHART_FONT.body,
-        formatter: (params: any) => `${params.value?.[2] ?? 0}%`,
+        formatter: (params: ChartCallbackParam) => `${numericParamValue(tupleValueAt(params.value, 2)) ?? 0}%`,
       },
       itemStyle: { borderColor: chartInk.bgTooltip, borderWidth: 2, borderRadius: 3 },
     }],
@@ -108,7 +116,7 @@ export function createRolloutCommandOption(summary: RolloutCommandSummary) {
         label: {
           show: true, position: 'right', color: chartInk.textPrimary,
           fontFamily: 'monospace', fontSize: CHART_FONT.axis,
-          formatter: (params: any) => formatCount(params.value),
+          formatter: (params: ChartCallbackParam) => formatCount(numericParamValue(params.value)),
         },
       },
     ],

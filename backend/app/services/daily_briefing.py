@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
+from typing import Any
 
 from app.config import get_display_timezone
 
@@ -60,7 +62,7 @@ def _utc_iso(value: object) -> str:
     return _as_utc_datetime(value).isoformat()
 
 
-def _is_closed_day_record(row: dict, display_tz) -> bool:
+def _is_closed_day_record(row: Mapping[Any, Any], display_tz: Any) -> bool:
     """Reject legacy rows generated on the same local date they claim to summarize."""
     try:
         reporting_date = date.fromisoformat(str(row["briefing_date"]))

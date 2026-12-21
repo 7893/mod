@@ -18,6 +18,7 @@ import random
 from typing import Optional
 
 import pymysql
+import pymysql.cursors
 
 from .governance_state_machine import (
     ExpertPool,

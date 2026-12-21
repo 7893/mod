@@ -1,6 +1,7 @@
 import type { EChartsOption } from 'echarts'
 import type { RiskDimensionSummary } from '../utils/qualityMetrics'
 import { escapeHtml } from './escapeHtml'
+import { firstTooltipParam, type ChartTooltipParams } from './formatterParams'
 import { calmAnimation, chartInk, chartPalette, chartTooltip, valueAxis } from './theme'
 import { CHART_FONT } from './tokens'
 
@@ -25,9 +26,9 @@ export function createRiskDimensionOption(items: RiskDimensionSummary[], total: 
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
       ...chartTooltip,
-      formatter: (params: any) => {
-        const point = Array.isArray(params) ? params[0] : params
-        const raw = list[point?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const raw = point?.dataIndex !== undefined ? list[point.dataIndex] : undefined
         if (!raw) return ''
         const percent = total > 0 ? ((raw.count / total) * 100).toFixed(1) : '0.0'
         const batchKeys = Object.keys(raw.batchDistribution)

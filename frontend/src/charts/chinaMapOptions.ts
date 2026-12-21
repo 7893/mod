@@ -1,5 +1,6 @@
 import type { EChartsOption } from 'echarts'
 import { escapeHtml } from './escapeHtml'
+import { firstTooltipParam, type ChartTooltipParams } from './formatterParams'
 import { chartInk, chartPalette, mapRamp } from './theme'
 import { CHART_FONT } from './tokens'
 
@@ -136,7 +137,9 @@ export function createChinaMapOption(
       padding: 0,
       borderWidth: 0,
       backgroundColor: 'transparent',
-      formatter: (params: any) => {
+      formatter: (rawParams: ChartTooltipParams) => {
+        const params = firstTooltipParam(rawParams)
+        if (!params) return ''
         if (params.componentType === 'series' && params.seriesType === 'effectScatter') {
           const point = params.data as ChinaMapScatterPoint
           return `<div class="map-tip">

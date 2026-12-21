@@ -283,8 +283,8 @@ class ExpensePlaybook:
                     credit=cr,
                 )
             )
-        vch_debit = sum(line.debit for line in voucher_lines)
-        vch_credit = sum(line.credit for line in voucher_lines)
+        vch_debit = sum((line.debit for line in voucher_lines), Decimal("0.00"))
+        vch_credit = sum((line.credit for line in voucher_lines), Decimal("0.00"))
 
         voucher = VoucherFootprint(
             id=vch_id,

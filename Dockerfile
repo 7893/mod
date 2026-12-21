@@ -1,18 +1,18 @@
 # Multi-stage Dockerfile for MOD full-cycle dashboard
 
 # --- Stage 1: Build Frontend SPA ---
-FROM node:26.10.0-alpine AS frontend-builder
+FROM node:26.15.1-alpine AS frontend-builder
 WORKDIR /app/frontend
 ARG VITE_CHINA_MAP_GEOJSON_URL=
 ENV VITE_CHINA_MAP_GEOJSON_URL=$VITE_CHINA_MAP_GEOJSON_URL
-RUN npm install --global pnpm@12.8.1
+RUN npm install --global pnpm@12.30.1
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
 # --- Stage 2: Production Runtime with Nginx & Python FastAPI ---
-FROM python:3.13.16-slim AS runner
+FROM python:3.13.18-slim AS runner
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv for fast, reliable Python dependency installation
-COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /bin/uv
 
 # Copy backend dependencies
 COPY backend/pyproject.toml backend/uv.lock backend/
@@ -43,6 +43,9 @@ RUN rm -f /etc/nginx/sites-enabled/default && echo 'server { \
     listen 80 default_server; \
     server_name localhost; \
     add_header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex" always; \
+    add_header X-Content-Type-Options "nosniff" always; \
+    add_header X-Frame-Options "SAMEORIGIN" always; \
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always; \
     location = /robots.txt { return 200 "User-agent: *\\nDisallow: /\\n"; } \
     location / { \
         root /usr/share/nginx/html; \

@@ -2,6 +2,13 @@ import type { EChartsOption } from 'echarts'
 import { formatCount } from '../formatters/metrics'
 import { escapeHtml } from './escapeHtml'
 import {
+  firstTooltipParam,
+  numericParamValue,
+  tupleValueAt,
+  type ChartCallbackParam,
+  type ChartTooltipParams,
+} from './formatterParams'
+import {
   calmAnimation,
   chartInk,
   chartPalette,
@@ -49,8 +56,9 @@ export function createLaunchGateOption(items: GateStageItem[]) {
     ...calmAnimation,
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'shadow' }, ...chartTooltip,
-      formatter: (params: any) => {
-        const item = reversed[params?.[0]?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const item = point?.dataIndex !== undefined ? reversed[point.dataIndex] : undefined
         return item
           ? `${escapeHtml(item.name)}<br/>完成 <b>${formatCount(item.completed)}</b> · 进行中 ${formatCount(item.inProgress)} · 待启动 ${formatCount(item.notStarted)}<br/>总体完成率 <b>${escapeHtml(item.progress)}%</b>`
           : ''
@@ -81,7 +89,7 @@ export function createLaunchGateOption(items: GateStageItem[]) {
         label: {
           show: true, position: 'right', color: chartInk.textPrimary,
           fontFamily: 'monospace', fontSize: CHART_FONT.axis,
-          formatter: (params: any) => `${reversed[params.dataIndex]?.progress ?? 0}%`,
+          formatter: (params: ChartCallbackParam) => `${params.dataIndex !== undefined ? (reversed[params.dataIndex]?.progress ?? 0) : 0}%`,
         },
       },
     ],
@@ -114,12 +122,16 @@ export function createTaskStageMatrixOption(list: StageSeriesItem[]) {
     tooltip: {
       trigger: 'item',
       ...chartTooltip,
-      formatter: (params: any) => {
-        const [columnIndex, rowIndex, count] = params.value ?? []
-        const stage = list[columnIndex]
-        const status = statuses[rowIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const params = firstTooltipParam(rawParams)
+        const columnIndex = numericParamValue(tupleValueAt(params?.value, 0))
+        const rowIndex = numericParamValue(tupleValueAt(params?.value, 1))
+        const count = numericParamValue(tupleValueAt(params?.value, 2))
+        const stage = columnIndex !== null ? list[columnIndex] : undefined
+        const status = rowIndex !== null ? statuses[rowIndex] : undefined
+        const pct = (params?.data as { percentage?: number } | undefined)?.percentage
         return stage && status
-          ? `${escapeHtml(stage.name)} · ${escapeHtml(status.name)}<br/><b>${formatCount(count)}</b> 项 · ${escapeHtml(params.data.percentage)}%`
+          ? `${escapeHtml(stage.name)} · ${escapeHtml(status.name)}<br/><b>${formatCount(count)}</b> 项 · ${escapeHtml(pct)}%`
           : ''
       },
     },
@@ -146,7 +158,10 @@ export function createTaskStageMatrixOption(list: StageSeriesItem[]) {
       type: 'heatmap', data: matrix,
       label: {
         show: true, color: chartInk.textPrimary, fontFamily: 'monospace', fontSize: CHART_FONT.body,
-        formatter: (params: any) => `${params.data.percentage}%\n${formatCount(params.value?.[2] ?? 0)}`,
+        formatter: (params: ChartCallbackParam) => {
+          const pct = (params.data as { percentage?: number } | undefined)?.percentage ?? 0
+          return `${pct}%\n${formatCount(numericParamValue(tupleValueAt(params.value, 2)) ?? 0)}`
+        },
       },
       itemStyle: { borderColor: chartInk.bgTooltip, borderWidth: 3, borderRadius: 4 },
       emphasis: { itemStyle: { borderColor: chartInk.textPrimary, borderWidth: 1 } },
@@ -165,8 +180,9 @@ export function createTrainingConversionOption(items: TrainingTypeItem[]) {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
       ...chartTooltip,
-      formatter: (params: any) => {
-        const item = items[params?.[0]?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const item = point?.dataIndex !== undefined ? items[point.dataIndex] : undefined
         if (!item) return ''
         const rate = item.actual > 0 ? percent(item.passed, item.actual) : 0
         return `${escapeHtml(item.type)}<br/>培训场次 <b>${formatCount(item.count)}</b><br/>实到 / 应到 <b>${formatCount(item.actual)} / ${formatCount(item.expected)}</b><br/>考核通过 <b>${formatCount(item.passed)}</b> · ${rate}%`
@@ -204,7 +220,11 @@ export function createTrainingMixOption(items: TrainingTypeItem[]) {
     tooltip: {
       trigger: 'item',
       ...chartTooltip,
-      formatter: (params: any) => `${escapeHtml(params.name)}<br/>培训场次 <b>${formatCount(params.value)}</b> · ${escapeHtml(params.percent)}%`,
+      formatter: (rawParams: ChartTooltipParams) => {
+        const params = firstTooltipParam(rawParams)
+        if (!params) return ''
+        return `${escapeHtml(params.name)}<br/>培训场次 <b>${formatCount(numericParamValue(params.value))}</b> · ${escapeHtml(params.percent)}%`
+      },
     },
     series: [{
       type: 'pie',
@@ -261,7 +281,7 @@ export function createTrainingFunnelOption(summary?: TrainingSummaryItem) {
         color: chartInk.textPrimary,
         fontFamily: 'monospace',
         fontSize: CHART_FONT.caption,
-        formatter: (params: any) => formatCount(params.value),
+        formatter: (params: ChartCallbackParam) => formatCount(numericParamValue(params.value)),
       },
     }],
   } satisfies EChartsOption

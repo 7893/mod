@@ -2,6 +2,12 @@ import type { EChartsOption } from 'echarts'
 import { formatCount } from '../formatters/metrics'
 import { escapeHtml } from './escapeHtml'
 import {
+  firstTooltipParam,
+  numericParamValue,
+  type ChartCallbackParam,
+  type ChartTooltipParams,
+} from './formatterParams'
+import {
   calmAnimation,
   categoryAxis,
   chartInk,
@@ -58,8 +64,9 @@ export function createOverviewCompositionOption(parts: CompositionPart[], total:
     tooltip: {
       trigger: 'item',
       ...chartTooltip,
-      formatter: (params: any) => {
-        const part = parts[params?.seriesIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const params = firstTooltipParam(rawParams)
+        const part = params?.seriesIndex !== undefined ? parts[params.seriesIndex] : undefined
         if (!part) return ''
         return `${escapeHtml(part.label)}<br/><b>${formatCount(part.value)}</b> · ${escapeHtml(part.percentage)}%`
       },
@@ -93,9 +100,10 @@ export function createCoverageOption(coverage: CoverageSeriesItem | null) {
     tooltip: {
       trigger: 'item',
       ...chartTooltip,
-      formatter: (params: any) => {
-        if (!coverage) return '暂无数据'
-        const val = params.value != null ? formatCount(params.value) : ''
+      formatter: (rawParams: ChartTooltipParams) => {
+        const params = firstTooltipParam(rawParams)
+        if (!coverage || !params) return '暂无数据'
+        const val = params.value != null ? formatCount(numericParamValue(params.value)) : ''
         return `单位覆盖率 <b>${escapeHtml(coverage.rate)}%</b><br/>${escapeHtml(params.name)}: <b>${escapeHtml(val)}</b> (${escapeHtml(params.percent)}%)`
       },
     },
@@ -154,9 +162,9 @@ export function createBatchProgressOption(list: BatchProgressItem[]) {
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
-      formatter: (params: any) => {
-        const points = Array.isArray(params) ? params : [params]
-        const item = list[points[0]?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const item = point?.dataIndex !== undefined ? list[point.dataIndex] : undefined
         if (!item) return ''
         return `${escapeHtml(item.name)}<br/>建设完成度 <b>${escapeHtml(item.construction)}%</b><br/>上线率 <b>${escapeHtml(item.launched)}%</b>`
       },
@@ -204,9 +212,9 @@ export function createOperationsQualityOption(list: QualityRateItem[]) {
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
-      formatter: (params: any) => {
-        const points = Array.isArray(params) ? params : [params]
-        const item = reversed[points[0]?.dataIndex]
+      formatter: (rawParams: ChartTooltipParams) => {
+        const point = firstTooltipParam(rawParams)
+        const item = point?.dataIndex !== undefined ? reversed[point.dataIndex] : undefined
         if (!item) return ''
         const value = item.value === null ? '—' : `${item.value}%`
         return `${escapeHtml(item.name)}<br/><b>${escapeHtml(value)}</b> · ${escapeHtml(item.detail)}`
@@ -240,8 +248,8 @@ export function createOperationsQualityOption(list: QualityRateItem[]) {
         color: chartInk.textPrimary,
         fontFamily: 'monospace',
         fontSize: CHART_FONT.caption,
-        formatter: (params: any) => {
-          const item = reversed[params?.dataIndex]
+        formatter: (params: ChartCallbackParam) => {
+          const item = params.dataIndex !== undefined ? reversed[params.dataIndex] : undefined
           return item?.value === null ? '—' : `${item?.value}%`
         },
       },

@@ -158,8 +158,8 @@ _DISPATCH = {
 
 def _balance_fix(lines: List[Line], total: Decimal) -> List[Line]:
     """确保借贷平衡：因舍入产生的分差补到最后一条借方费用行。"""
-    dsum = sum(line[2] for line in lines)
-    csum = sum(line[3] for line in lines)
+    dsum = sum((line[2] for line in lines), Decimal("0.00"))
+    csum = sum((line[3] for line in lines), Decimal("0.00"))
     diff = _q(csum - dsum)  # 借方应补 diff
     if diff != 0:
         for i in range(len(lines)):

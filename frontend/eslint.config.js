@@ -26,9 +26,6 @@ export default typescriptEslint.config(
       },
     },
     rules: {
-      // Existing ECharts callbacks expose untyped formatter params. Keep the
-      // general lint baseline actionable while vue-tsc remains the type gate.
-      '@typescript-eslint/no-explicit-any': 'off',
       'vue/multi-word-component-names': 'off',
     },
   },

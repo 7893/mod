@@ -1,4 +1,4 @@
-.PHONY: check backend-check frontend-check doc-check pre-flight sim-status
+.PHONY: check backend-check frontend-check worker-check doc-check pre-flight sim-status
 
 pre-flight:
 	@./scripts/project/pre_flight.sh
@@ -6,10 +6,11 @@ pre-flight:
 sim-status:
 	@python3 scripts/project/check_simulator_status.py
 
-check: backend-check frontend-check doc-check
+check: backend-check frontend-check worker-check doc-check
 
 backend-check:
 	cd backend && uv run ruff check app tests ../simulation
+	cd backend && uv run ty check --extra-search-path .. app ../simulation
 	cd backend && uv run python -m pytest -p no:cacheprovider -q
 
 frontend-check:
@@ -20,6 +21,10 @@ frontend-check:
 	cd frontend && pnpm test
 	cd frontend && pnpm run typecheck
 	cd frontend && pnpm run build
+
+worker-check:
+	cd frontend && pnpm exec tsc -p ../workers/mod-browser/tsconfig.json --noEmit
+	node --test workers/mod-browser/tests/*.test.ts
 
 doc-check:
 	python3 scripts/project/check_public_sanitization.py

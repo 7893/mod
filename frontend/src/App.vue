@@ -26,6 +26,7 @@ const { scale, viewportRef, baseWidth, baseHeight } = useScaleScreen({
   baseWidth: 1920,
   baseHeight: 980,
 })
+defineExpose({ viewportRef })
 
 const sourceLabel = computed(() => store.connectionError ? '刷新受阻' : store.dataSource === 'fallback' ? '降级快照' : '实时数据')
 const sourceDetail = computed(() => [sourceLabel.value, store.snapshot.meta.asOfDate ? '业务日期：' + store.snapshot.meta.asOfDate : '', store.snapshot.meta.generatedAt ? '快照生成：' + store.snapshot.meta.generatedAt : ''].filter(Boolean).join(' · '))

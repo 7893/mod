@@ -1,11 +1,18 @@
 # MOD 当前状态
 
-更新日期：2026-11-22
+更新日期：2026-12-21
 状态：现行事实入口
 适用范围：当前运行、数据、功能、质量、安全状态与操作边界
 
 本文是项目当前事实入口。历史多 Agent 协作状态机（调度器、agent 定义、任务与交接文件）退出运行后，
 已于 2026-09-17 经授权删除；其演进事实由 Git 和冻结历史文档保留，不再驱动开发流程。
+
+2026-12-21 安全、类型门禁与模块收敛加固（本地验证，未改动生产服务与演示数据）：
+- **前端依赖漏洞清零**：在 `frontend/pnpm-workspace.yaml` 增加/上调传递依赖覆盖（`cross-spawn >= 7.1.1`、`minimatch >= 11.0.12`、`semver >= 7.8.6`、`ws >= 8.23.0`）并刷新 `frontend/pnpm-lock.yaml`，`pnpm audit` 清零全部已知安全告警。
+- **Cloudflare Worker 纳入质量门禁**：为 `workers/mod-browser` 补充严格 `tsconfig.json`、Node 原生单元测试（覆盖 `/health`、Bearer 鉴权、`ALLOWED_HOSTS` 白名单、视口钳位与异常处理），更新 `wrangler.jsonc` 的 `compatibility_date` 至 `2026-12-21`，并在 `Makefile` 新增 `worker-check` 接入 `make check`。
+- **前后端静态类型收紧**：前端开启 `noUnusedLocals`、`noUnusedParameters`、`tsconfig.node.json` 严格模式（纳入 `playwright.config.ts`），移除 `eslint.config.js` 对 `@typescript-eslint/no-explicit-any` 的全局豁免并为全部 ECharts formatter 回调补充强类型；后端引入 `ty==1.5.0` 纳入 `make backend-check`，修复全部 26 处类型与空值边界隐患（含 `Decimal` 求和初值与 `SimulatorRuntimeService` 分支类型收窄）。
+- **超长 Python 模块按职责拆分**：将 6 个超 600 行模块拆分为内聚子模块并保持原模块对外导出 100% 兼容（`simulation/runtime_service.py` 拆出 `runtime_guards.py` 与 `runtime_state.py`，`simulation/construction_models.py` 拆出 `construction_validators.py`，`simulation/construction_writer.py` 拆出 `construction_backup.py`，`backend/app/integrations/heatwave_ml.py` 拆出 `heatwave_ml_ops.py`，`backend/app/services/dashboard.py` 拆出 `dashboard_helpers.py`，`backend/app/api.py` 拆出 `governance_routes.py`），全仓所有源码文件均回落至 600 行以内。
+- **工具链与容器细节对齐**：同步 `.tool-versions`、`.python-version`、`Dockerfile`、`quality.yml`、`README.md` 与 `CONTRIBUTING.md` 至 Node `26.15.1`、pnpm `12.30.1`、Python `3.13.18`、uv `0.14.0`；`Dockerfile` 内置 Nginx 补齐 `X-Content-Type-Options`、`X-Frame-Options` 与 `Referrer-Policy` 安全响应头。
 
 2026-11-22 安全与稳定性审计修复（本地验证并推送主线，未改动生产服务）：
 - **依赖漏洞清零**：升级 `backend/uv.lock`（`certifi` 2026.11.20、`filelock` 4.3.0、`virtualenv` 21.15.12）与 `frontend`（`happy-dom` 21.0.4、`vite` 7.3.8、`vitest` 5.1.1 及 `pnpm-workspace.yaml` 传递依赖安全覆盖），清零全部 Dependabot 安全告警。
