@@ -58,11 +58,14 @@ describe('mod-browser worker', () => {
   it('rejects missing, non-HTTPS, credentialed, or disallowed target URLs with 400', async () => {
     const env = makeEnv();
     const auth = { Authorization: 'Bearer test-worker-token' };
+    const credentialedUrl = new URL('https://demo.example.test/');
+    credentialedUrl.username = 'demo-user';
+    credentialedUrl.password = 'demo-pass'; // pragma: allowlist secret
     for (const target of [
       '',
       'not-a-url',
       'http://demo.example.test/',
-      'https://user:pass@demo.example.test/', // pragma: allowlist secret
+      credentialedUrl.toString(),
       'https://evil.example.test/',
     ]) {
       const qs = target ? `?url=${encodeURIComponent(target)}` : '';
